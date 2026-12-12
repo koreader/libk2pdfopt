@@ -286,7 +286,7 @@ printf("masterinfo->landscape=%d\n",masterinfo->landscape);
     if (k2settings->src_autostraighten > 0.)
         {
         double rot;
-        rot=bmp_autostraighten(src,srcgrey,white,k2settings->src_autostraighten,0.1,
+        rot=bmp_autostraighten(src,srcgrey,white,k2settings->src_autostraighten,0.3,
                                k2settings->debug,out);
 #ifdef HAVE_K2GUI
         if (k2gui_active() && fabs(rot)>1e-4)
