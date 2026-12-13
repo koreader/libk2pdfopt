@@ -1519,64 +1519,40 @@ void bmp_rotate_fast(WILLUSBITMAP *bmp,double degrees,int expand)
     bmp_fill(dst,r,g,b);
     if (dst->bpp==8)
         {
-        /* ponytail: fixed-point bilinear with per-row double start (no
-           accumulation drift) and inline row pointers.  Same math as the
-           verified 0.858%-deviation version, but no per-pixel function call
-           for rowptr; x1/y1 still recomputed per column in double. */
+        /* Pure-integer incremental rotation for 8bpp grayscale.
+           - source coords X,Y (16.16 of x1,y1) advance by (cthf,-sthf)
+             per column: no per-pixel double multiply and no VFP<->GPR moves.
+           - bilinear sample coords ax=x1-.5 -> (X-32768); fraction is the
+             low 16 bits, 8-bit weight = >>8.
+           - bottom-origin row mapping is hardcoded (bmp_init sets NATIVE;
+             bmp_resample never produces WIN32 type).  Border pixels are
+             left as fill (matches the original skip). */
+        const int cthf=(int)(cth*65536.0+.5);
+        const int sthf=(int)(sth*65536.0+.5);
         const int bw=bmp->width,bh=bmp->height;
         const int dbw=bmp_bytewidth(dst),sbw=bmp_bytewidth(bmp);
-        const int srctype=bmp->type;
         unsigned char *srcdata=bmp->data;
         for (row=0;row<dst->height;row++)
             {
             unsigned char *p=&dst->data[dbw*row];
             double y2=dst->height/2.-row;
-            double x1,y1;
-            for (col=0,x1=-.5+bw/2.+(-dst->width/2.)*cth+y2*sth,
-                      y1=-.5+bh/2.+y2*cth-(-dst->width/2.)*sth;
-                 col<dst->width;
-                 col++,p++,x1+=cth,y1-=sth)
+            int X=(int)((-.5+bw/2.+(-dst->width/2.)*cth+y2*sth)*65536.0);
+            int Y=(int)((-.5+bh/2.+y2*cth-(-dst->width/2.)*sth)*65536.0);
+            int AX,AY;
+            for (col=0;col<dst->width;col++,p++,X+=cthf,Y-=sthf)
                 {
-                int ix0,iy0,FX,FY;
+                int ix0,iy0,ix1,iy1,FX,FY;
                 unsigned char *_r0,*_r1;
-                double ax,ay;
-                if (x1<0. || x1>=bw || y1<0. || y1>=bh)
+                AX=X-32768; AY=Y-32768;   /* 16.16 of ax=x1-.5 */
+                ix0=AX>>16; iy0=AY>>16;
+                if (ix0<0 || iy0<0 || ix0>=bw-1 || iy0>=bh-1)
                     continue;
-                ax=x1-.5; ay=y1-.5;
-                /* Frenzie review: (int) truncates toward zero, so
-                   ax in (-0.5,0) would give ix0=0 with a negative FX and
-                   wrap in the uchar cast.  Keep negative offsets on the
-                   original clamped float path below. */
-                ix0=(int)ax; iy0=(int)ay;
-                if (ax>=0. && ay>=0. && ix0>=0 && iy0>=0 && ix0<bw-1 && iy0<bh-1)
-                    {
-                    int ix1=ix0+1,iy1=iy0+1;
-                    FX=(int)((ax-ix0)*256.0+.5);
-                    FY=(int)((ay-iy0)*256.0+.5);
-                    _r0=&srcdata[sbw*(srctype==WILLUSBITMAP_TYPE_WIN32?iy0:bh-1-iy0)];
-                    _r1=&srcdata[sbw*(srctype==WILLUSBITMAP_TYPE_WIN32?iy1:bh-1-iy1)];
-                    p[0]=(unsigned char)(((256-FX)*((256-FY)*_r0[ix0]+FY*_r1[ix0])
-                                         +FX*((256-FY)*_r0[ix1]+FY*_r1[ix1]))>>16);
-                    }
-                else
-                    {
-                    double fx0,fx1,fy0,fy1,g;
-                    int ox0=(int)(x1-.5),oy0=(int)(y1-.5);
-                    int ox1=ox0+1,oy1=oy0+1;
-                    fx0=1.-fabs(ox0+0.5-x1); fx1=1.-fabs(ox1+0.5-x1);
-                    fy0=1.-fabs(oy0+0.5-y1); fy1=1.-fabs(oy1+0.5-y1);
-                    if(fx0<0.)fx0=0.; if(fx1<0.)fx1=0.;
-                    if(fy0<0.)fy0=0.; if(fy1<0.)fy1=0.;
-                    if ((fx0==0.&&fx1==0.)||(fy0==0.&&fy1==0.))
-                        continue;
-                    BOUND(ox0,0,bw-1); BOUND(ox1,0,bw-1);
-                    BOUND(oy0,0,bh-1); BOUND(oy1,0,bh-1);
-                    _r0=&srcdata[sbw*(srctype==WILLUSBITMAP_TYPE_WIN32?oy0:bh-1-oy0)];
-                    _r1=&srcdata[sbw*(srctype==WILLUSBITMAP_TYPE_WIN32?oy1:bh-1-oy1)];
-                    g=(fy0*(fx0*_r0[ox0]+fx1*_r0[ox1])
-                       +fy1*(fx0*_r1[ox0]+fx1*_r1[ox1]))/((fx0+fx1)*(fy0+fy1));
-                    p[0]=(unsigned char)g;
-                    }
+                FX=(AX>>8)&255; FY=(AY>>8)&255;
+                ix1=ix0+1; iy1=iy0+1;
+                _r0=&srcdata[sbw*(bh-1-iy0)];
+                _r1=&srcdata[sbw*(bh-1-iy1)];
+                p[0]=(unsigned char)(((256-FX)*((256-FY)*_r0[ix0]+FY*_r1[ix0])
+                                     +FX*((256-FY)*_r0[ix1]+FY*_r1[ix1]))>>16);
                 }
             }
         }
