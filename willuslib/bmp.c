@@ -1543,8 +1543,12 @@ void bmp_rotate_fast(WILLUSBITMAP *bmp,double degrees,int expand)
                 if (x1<0. || x1>=bw || y1<0. || y1>=bh)
                     continue;
                 ax=x1-.5; ay=y1-.5;
+                /* Frenzie review: (int) truncates toward zero, so
+                   ax in (-0.5,0) would give ix0=0 with a negative FX and
+                   wrap in the uchar cast.  Keep negative offsets on the
+                   original clamped float path below. */
                 ix0=(int)ax; iy0=(int)ay;
-                if (ix0>=0 && iy0>=0 && ix0<bw-1 && iy0<bh-1)
+                if (ax>=0. && ay>=0. && ix0>=0 && iy0>=0 && ix0<bw-1 && iy0<bh-1)
                     {
                     int ix1=ix0+1,iy1=iy0+1;
                     FX=(int)((ax-ix0)*256.0+.5);
@@ -4770,6 +4774,7 @@ double bmp_autostraighten(WILLUSBITMAP *src,WILLUSBITMAP *srcgrey,int white,doub
         char filename[256];
         sprintf(filename,"rotated%05d_%03ddeg.png",rpc,(int)(rotdeg*100.));
         bmp_write(srcgrey,filename,stdout,100);
+        fclose(f);
         }
     if (src!=NULL)
         {
